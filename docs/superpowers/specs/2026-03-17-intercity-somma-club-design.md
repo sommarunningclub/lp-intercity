@@ -277,8 +277,8 @@ const [{ count: count4k }, { count: count8k }] = await Promise.all([
 ])
 
 const vagasRestantes = {
-  '4km': 50 - (count4k ?? 0),
-  '8km': 50 - (count8k ?? 0),
+  '4km': Math.max(0, 50 - (count4k ?? 0)),
+  '8km': Math.max(0, 50 - (count8k ?? 0)),
 }
 ```
 
@@ -318,7 +318,7 @@ const schema = z.object({
   cpf: z.string().regex(/^\d{11}$/),           // apenas dígitos, 11 chars
   sexo: z.enum(['m', 'f', 'outro']),
   peloton: z.enum(['4km', '8km']),
-  website: z.string().max(0),                   // honeypot: deve estar vazio
+  website: z.string().optional(),                // honeypot: aceita qualquer valor, verificado manualmente abaixo
 })
 
 export async function inscrever(formData: FormData) {
@@ -326,7 +326,7 @@ export async function inscrever(formData: FormData) {
   const parsed = schema.safeParse(raw)
 
   if (!parsed.success) return { error: 'invalid' }
-  if (parsed.data.website !== '') return { success: true }   // honeypot: silêncio
+  if (parsed.data.website) return { success: true }          // honeypot: bot preenche campo oculto → silêncio (simula sucesso)
 
   // Validar dígitos verificadores do CPF
   if (!cpfValido(parsed.data.cpf)) return { error: 'invalid_cpf' }
@@ -391,7 +391,7 @@ export function cpfValido(cpf: string): boolean {
 
 ---
 
-## 7. Animações
+## 8. Animações
 
 | Animação | Detalhes |
 |----------|----------|
@@ -403,7 +403,7 @@ export function cpfValido(cpf: string): boolean {
 
 ---
 
-## 8. Responsividade
+## 9. Responsividade
 
 | Breakpoint | Ajuste |
 |------------|--------|
@@ -414,7 +414,7 @@ export function cpfValido(cpf: string): boolean {
 
 ---
 
-## 9. Deploy
+## 10. Deploy
 
 - **Plataforma:** Vercel (suporte nativo Next.js 14 + Server Actions)
 - **Env vars:** configurar no painel Vercel (todas as 5 variáveis listadas na Seção 5)
@@ -423,7 +423,7 @@ export function cpfValido(cpf: string): boolean {
 
 ---
 
-## 10. Decisões de Design Documentadas
+## 11. Decisões de Design Documentadas
 
 | Decisão | Justificativa |
 |---------|---------------|
