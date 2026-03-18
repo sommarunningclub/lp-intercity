@@ -232,8 +232,13 @@ CREATE OR REPLACE FUNCTION inscrever_atleta(
 DECLARE
   v_count int;
 BEGIN
+  -- Bloqueia a tabela para serializar inserts concorrentes no mesmo pelotão.
+  -- FOR UPDATE em SELECT COUNT(*) é inválido no Postgres (agrega sem retornar linhas).
+  -- SHARE ROW EXCLUSIVE impede inserts simultâneos até o fim da transação.
+  LOCK TABLE inscricoes IN SHARE ROW EXCLUSIVE MODE;
+
   SELECT COUNT(*) INTO v_count
-  FROM inscricoes WHERE peloton = p_peloton FOR UPDATE;
+  FROM inscricoes WHERE peloton = p_peloton;
 
   IF v_count >= 50 THEN
     RETURN json_build_object('error', 'peloton_full');
@@ -287,10 +292,10 @@ Cache via `export const revalidate = 60` no `page.tsx`.
 ### Variáveis de Ambiente
 ```
 NEXT_PUBLIC_SUPABASE_URL=
-NEXT_PUBLIC_SUPABASE_ANON_KEY=
 SUPABASE_SERVICE_ROLE_KEY=      # server-only
 SUPABASE_CPF_SALT=              # server-only, string aleatória longa
 NEXT_PUBLIC_EVENT_DATE=2026-04-25T20:00:00-03:00
+# NEXT_PUBLIC_SUPABASE_ANON_KEY não é utilizado — RLS bloqueia anon para todas as operações
 ```
 
 ---
@@ -331,11 +336,14 @@ export async function inscrever(formData: FormData) {
     .update(parsed.data.cpf + process.env.SUPABASE_CPF_SALT)
     .digest('hex')
 
+  // Remover máscara do telefone (armazenar apenas dígitos)
+  const telefoneLimpo = parsed.data.telefone.replace(/\D/g, '')
+
   // Inserção atômica via RPC
   const { data, error: rpcError } = await supabaseService.rpc('inscrever_atleta', {
     p_nome: parsed.data.nome,
     p_email: parsed.data.email,
-    p_telefone: parsed.data.telefone,
+    p_telefone: telefoneLimpo,
     p_cpf_hash: cpfHash,
     p_sexo: parsed.data.sexo,
     p_peloton: parsed.data.peloton,
@@ -359,7 +367,7 @@ export async function inscrever(formData: FormData) {
 
 ---
 
-## 6. Utilitário CPF (`lib/cpf.ts`)
+## 7. Utilitário CPF (`lib/cpf.ts`)
 
 ```ts
 // lib/cpf.ts
@@ -426,6 +434,6 @@ export function cpfValido(cpf: string): boolean {
 | Sem CAPTCHA (apenas honeypot) | 100 vagas limitam o impacto; adicionar Turnstile se houver abuso |
 | `duplicate` não distingue email vs CPF | A Postgres function captura unique_violation de ambas as constraints com o mesmo handler; distinção exigiria dois blocos EXCEPTION separados — complexidade não justificada em v1. Mensagem genérica: "Você já possui um cadastro." |
 | Contagem de vagas via service role (não anon) | RLS bloqueia SELECT para anon; usar service role para aggregate count não expõe PII (apenas contagem) |
-| `FOR UPDATE` na Postgres Function não garante serialização total | Sob READ COMMITTED (default Postgres), dois inserts simultâneos no último slot poderiam passar ambos. Para 100 vagas em evento local, o risco é desprezível. Se necessário, substituir por `LOCK TABLE inscricoes IN SHARE ROW EXCLUSIVE MODE` |
+| `LOCK TABLE SHARE ROW EXCLUSIVE MODE` na Postgres Function | `FOR UPDATE` é inválido em queries com aggregate (`COUNT(*)`). Usando lock de tabela para serializar inserts concorrentes. Mais conservador que o necessário para 100 vagas, mas correto e simples |
 | Telefone armazenado como dígitos puros | Facilita exportações e integrações futuras; desmaskerar no submit antes de enviar ao servidor |
 | `supabase-anon.ts` não criado | Toda leitura usa service role devido ao RLS total; cliente anon não tem uso nesta versão |
