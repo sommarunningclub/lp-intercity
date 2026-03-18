@@ -38,8 +38,7 @@ lp-intercity/
 │   ├── Footer.tsx              # Footer + countdown
 │   └── Loader.tsx              # Animação de entrada (Client Component)
 ├── lib/
-│   ├── supabase-anon.ts        # Cliente anon (Server Components — leitura pública)
-│   ├── supabase-service.ts     # Cliente service role (Server Actions — escrita confiável)
+│   ├── supabase-service.ts     # Cliente service role (Server Actions + Server Components)
 │   └── cpf.ts                  # Utilitário: validação de dígitos verificadores do CPF
 ├── styles/
 │   └── globals.css             # CSS variables + reset
@@ -48,18 +47,11 @@ lp-intercity/
     └── somma-logo-light.png    # Logo baixada do CDN Shopify (fundo branco)
 ```
 
-### Separação de Clientes Supabase
+### Cliente Supabase
 
-**`lib/supabase-anon.ts`** — usado em Server Components para leituras:
-```ts
-import { createClient } from '@supabase/supabase-js'
-export const supabaseAnon = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
-```
+Um único cliente server-side usando service role. Toda leitura (contagem de vagas) e toda escrita (inscrição) passa por ele — RLS bloqueia anon para SELECT e INSERT, portanto não há necessidade de um cliente anon separado nesta versão.
 
-**`lib/supabase-service.ts`** — usado EXCLUSIVAMENTE em Server Actions (nunca exposto ao client):
+**`lib/supabase-service.ts`** — usado em Server Components e Server Actions (nunca exposto ao client):
 ```ts
 import { createClient } from '@supabase/supabase-js'
 export const supabaseService = createClient(
@@ -89,6 +81,7 @@ export const supabaseService = createClient(
 
 ### Tipografia
 - Principal: `"Helvetica Now Display", Helvetica, Arial, sans-serif`
+- **Sourcing da fonte:** Helvetica Now Display é uma fonte comercial Monotype. Entregar os arquivos WOFF2 licenciados em `public/fonts/` e declará-los com `@font-face` em `globals.css`. Se não houver licença disponível, usar `Inter` (Google Fonts, open source) como substituta estética mais próxima — adicionar via `next/font/google` no `layout.tsx`.
 - `font-size` base: `1.6rem` (16px)
 - `letter-spacing` base: `0.02em`
 - `-webkit-font-smoothing: antialiased`
@@ -180,18 +173,20 @@ As logos devem ser baixadas e colocadas em `public/` durante o setup, não servi
 - **Campos:**
   - Nome completo (`text`, required)
   - Email (`email`, required)
-  - Telefone (`text`, máscara `(00) 00000-0000`, required)
-  - CPF (`text`, máscara `000.000.000-00`, validação dígito verificador no servidor, required)
+  - Telefone (`text`, máscara `(00) 00000-0000` via `react-imask`, required — armazenado como dígitos puros no banco, ex: `61988887777`)
+  - CPF (`text`, máscara `000.000.000-00` via `react-imask`, validação dígito verificador no servidor, required — armazenado como hash, não raw)
   - Sexo (radio pill: M / F / Outro — valores submetidos: `'m'`, `'f'`, `'outro'`)
   - Pelotão (radio pill: 4km / 8km — valores submetidos: `'4km'`, `'8km'`)
 - **Proteção anti-bot:** campo honeypot oculto (`website`) — se preenchido, Server Action rejeita silenciosamente
 - **Botão:** "GARANTIR VAGA" — desabilita durante submit, exibe "ENVIANDO..."
 - **Sucesso:** form some, mensagem "VAGA GARANTIDA! Fique ligado nas novidades." em laranja
 - **Erros tratados:**
-  - Email ou CPF duplicado: "Você já possui um cadastro." (ambas as violações retornam o mesmo token `'duplicate'` — distinção entre email/CPF não é feita em v1, ver Decisão Table)
-  - Pelotão lotado: "Pelotão esgotado — aguarde novas vagas."
-  - Honeypot detectado: silêncio (simula sucesso)
-  - Erro genérico: "Algo deu errado. Tente novamente."
+  - Email ou CPF duplicado (`'duplicate'`): "Você já possui um cadastro." (ambas as unique violations retornam o mesmo token — ver Decisões)
+  - Pelotão lotado (`'peloton_full'`): "Pelotão esgotado — aguarde novas vagas."
+  - CPF inválido (`'invalid_cpf'`): "CPF inválido. Verifique os dígitos."
+  - Payload inválido (`'invalid'`): "Preencha todos os campos corretamente." (este estado é tecnicamente irreproduzível via UI normal — mapeado para a mensagem genérica se preferir simplificar)
+  - Honeypot detectado: silêncio (simula sucesso, nenhuma mensagem)
+  - Erro de infraestrutura (`'generic'`): "Algo deu errado. Tente novamente."
 - **Acessibilidade:** todos os inputs têm `<label>` associado, estados de erro com `aria-describedby`, focus rings visíveis. A relação de contraste laranja/preto (#ff2c03 sobre #000) é 3.5:1 — abaixo do WCAG AA para texto normal; **decisão de design intencional** em favor da identidade visual da marca. Textos de erro e labels críticos serão em branco (#fff) para garantir contraste adequado.
 
 ### 4.7 Widget Flutuante
@@ -364,7 +359,7 @@ export async function inscrever(formData: FormData) {
 
 ---
 
-## 7. Utilitário CPF (`lib/cpf.ts`)
+## 6. Utilitário CPF (`lib/cpf.ts`)
 
 ```ts
 // lib/cpf.ts
@@ -388,7 +383,7 @@ export function cpfValido(cpf: string): boolean {
 
 ---
 
-## 8. Animações
+## 7. Animações
 
 | Animação | Detalhes |
 |----------|----------|
@@ -431,3 +426,6 @@ export function cpfValido(cpf: string): boolean {
 | Sem CAPTCHA (apenas honeypot) | 100 vagas limitam o impacto; adicionar Turnstile se houver abuso |
 | `duplicate` não distingue email vs CPF | A Postgres function captura unique_violation de ambas as constraints com o mesmo handler; distinção exigiria dois blocos EXCEPTION separados — complexidade não justificada em v1. Mensagem genérica: "Você já possui um cadastro." |
 | Contagem de vagas via service role (não anon) | RLS bloqueia SELECT para anon; usar service role para aggregate count não expõe PII (apenas contagem) |
+| `FOR UPDATE` na Postgres Function não garante serialização total | Sob READ COMMITTED (default Postgres), dois inserts simultâneos no último slot poderiam passar ambos. Para 100 vagas em evento local, o risco é desprezível. Se necessário, substituir por `LOCK TABLE inscricoes IN SHARE ROW EXCLUSIVE MODE` |
+| Telefone armazenado como dígitos puros | Facilita exportações e integrações futuras; desmaskerar no submit antes de enviar ao servidor |
+| `supabase-anon.ts` não criado | Toda leitura usa service role devido ao RLS total; cliente anon não tem uso nesta versão |
