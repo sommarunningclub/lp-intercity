@@ -16,6 +16,7 @@ Landing page para o **Intercity Somma Club** — evento de corrida noturna em Á
 - Horário: 20h
 - Vagas: 50 por pelotão (100 total)
 - Ponto de encontro: a divulgar
+- Data: definida via variável de ambiente `NEXT_PUBLIC_EVENT_DATE` (ISO 8601, ex: `2026-04-25T20:00:00-03:00`)
 
 ---
 
@@ -24,23 +25,47 @@ Landing page para o **Intercity Somma Club** — evento de corrida noturna em Á
 ```
 lp-intercity/
 ├── app/
-│   ├── layout.tsx          # Root layout (fontes, globals, metadata)
-│   ├── page.tsx            # Landing page (Server Component)
-│   └── actions.ts          # Server Action: inscrição no Supabase
+│   ├── layout.tsx              # Root layout (fontes, globals, metadata)
+│   ├── page.tsx                # Landing page (Server Component)
+│   └── actions.ts              # Server Action: inscrição
 ├── components/
-│   ├── Header.tsx          # Nav pill glassmorphism fixo
-│   ├── HeroList.tsx        # Lista hero tipografia gigante
-│   ├── MapSection.tsx      # Mapa DF com Leaflet (lazy-loaded)
-│   ├── RegisterForm.tsx    # Formulário de inscrição (Client Component)
-│   ├── Widget.tsx          # Widget flutuante fixo (vagas + evento)
-│   ├── Footer.tsx          # Footer minimalista + countdown
-│   └── Loader.tsx          # Animação de entrada
+│   ├── Header.tsx              # Nav pill glassmorphism fixo
+│   ├── HeroList.tsx            # Lista hero tipografia gigante
+│   ├── MapSection.tsx          # Wrapper Server Component → importa MapClient.tsx
+│   ├── MapClient.tsx           # Client Component ('use client') com Leaflet
+│   ├── RegisterForm.tsx        # Formulário de inscrição (Client Component)
+│   ├── Widget.tsx              # Widget flutuante fixo
+│   ├── Footer.tsx              # Footer + countdown
+│   └── Loader.tsx              # Animação de entrada (Client Component)
 ├── lib/
-│   └── supabase.ts         # Supabase server client
+│   ├── supabase-anon.ts        # Cliente anon (Server Components — leitura pública)
+│   ├── supabase-service.ts     # Cliente service role (Server Actions — escrita confiável)
+│   └── cpf.ts                  # Utilitário: validação de dígitos verificadores do CPF
 ├── styles/
-│   └── globals.css         # CSS variables + reset
+│   └── globals.css             # CSS variables + reset
 └── public/
-    └── fonts/              # Helvetica Now Display (se disponível)
+    └── somma-logo-dark.svg     # Logo baixada do CDN Shopify (fundo preto)
+    └── somma-logo-light.png    # Logo baixada do CDN Shopify (fundo branco)
+```
+
+### Separação de Clientes Supabase
+
+**`lib/supabase-anon.ts`** — usado em Server Components para leituras:
+```ts
+import { createClient } from '@supabase/supabase-js'
+export const supabaseAnon = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+)
+```
+
+**`lib/supabase-service.ts`** — usado EXCLUSIVAMENTE em Server Actions (nunca exposto ao client):
+```ts
+import { createClient } from '@supabase/supabase-js'
+export const supabaseService = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.SUPABASE_SERVICE_ROLE_KEY!   // nunca vaza para o browser
+)
 ```
 
 ---
@@ -91,9 +116,10 @@ lp-intercity/
 | `--radius-button` | `5rem` |
 | `--radius-nav` | `3.3rem` |
 
-### Logos
-- Fundo preto: `https://cdn.shopify.com/s/files/1/0788/1932/8253/files/Logo_Nova_Somma_Branca_Laranja.svg`
-- Fundo branco: `https://cdn.shopify.com/s/files/1/0788/1932/8253/files/HORIZONTAL_PRETA_LARANJA.png`
+### Assets de Logo
+As logos devem ser baixadas e colocadas em `public/` durante o setup, não servidas via CDN externo:
+- `public/somma-logo-dark.svg` — fundo preto (logo branca+laranja)
+- `public/somma-logo-light.png` — fundo branco (logo preta+laranja)
 
 ---
 
@@ -102,14 +128,14 @@ lp-intercity/
 ### 4.1 Loader
 - Tela preta com "SOMMA" em laranja (8.5vw), centralizado
 - Animação: texto sobe e desaparece — `translateY(-100%)` em 0.65s após 0.8s de delay
-- Aparece apenas no primeiro carregamento (sem localStorage, simples)
+- **Decisão intencional:** aparece em todo carregamento de página, sem persistência em localStorage. Comportamento simples e aceitável para landing page.
 
 ### 4.2 Header (fixo)
 - Pill glassmorphism: `backdrop-filter: blur(4rem)`, `background: hsla(0,0%,7%,.7)`, `border-radius: 3.3rem`
 - Largura: 65% desktop, 100vw - 2rem mobile
 - **Esquerda:** Logo Somma (SVG branca+laranja) + "INTERCITY ©2026" em laranja
 - **Direita:** botão "MENU" (outline laranja, pill) + CTA "INSCREVA-SE →" (pill laranja sólido)
-- **Menu expandido:** desliza verticalmente, links âncora: `#sobre`, `#pelotons`, `#inscricao`
+- **Menu expandido:** desliza verticalmente (`max-height` transition), links âncora: `#sobre`, `#pelotons`, `#inscricao`
 - Mobile: overlay full-screen ao abrir menu
 
 ### 4.3 Hero List
@@ -120,56 +146,65 @@ lp-intercity/
   ```
   INTERCITY                    ← is-title (sem indentação)
   SOMMA CLUB                   ← is-title (sem indentação)
-    Águas Claras  ⁴ᴷ ⁸ᴷ        ← link com indent 16.666vw + sup badge
+    Águas Claras  ⁴ᴷ ⁸ᴷ        ← link âncora #inscricao, indent 16.666vw
   Race the Night Away          ← is-footer (sem indentação)
   ```
-- Animação entrada: fade-in staggered (50ms delay por item)
-- Hover: `translateX(1.5rem)` com `cubic-bezier(0.34, 0.19, 0.15, 1)`
+- Animação entrada: fade-in staggered (50ms delay por item, `opacity 0.45s linear`)
+- Hover: `translateX(1.5rem)` com `cubic-bezier(0.34, 0.19, 0.15, 1)`, 0.4s
 
-### 4.4 Seção "O Corre" (módulo de texto)
+### 4.4 Seção "O Corre" (`id="sobre"`)
 - Layout 3 colunas: `[número] [subcabeçalho] [conteúdo]`
-- Conteúdo:
-  - **01 / QUANDO:** "Sábado, [DATA] — 20h"
+- Fonte do conteúdo: `3rem`, laranja
+- Itens:
+  - **01 / QUANDO:** "Sábado, 25 Abr 2026 — 20h" (data configurável via `NEXT_PUBLIC_EVENT_DATE`)
   - **02 / ONDE:** "Águas Claras, DF — Ponto de encontro a divulgar"
-  - **03 / VAGAS:** "50 por pelotão — corre com vagas limitadas"
+  - **03 / VAGAS:** "50 por pelotão — inscrições limitadas"
   - **04 / EQUIPE:** "Toda a equipe Somma estará junto"
 
-### 4.5 Mapa DF
-- `next/dynamic` com `ssr: false`
-- Tile: CartoDB Dark Matter
-- Centro: Águas Claras (`lat: -15.8397, lng: -48.0157`), zoom: 11
+### 4.5 Mapa DF (`id="pelotons"`)
+
+**Arquitetura Client/Server:**
+- `MapSection.tsx` é um **Server Component** que renderiza um wrapper `<div>` e usa `next/dynamic` com `ssr: false` para importar `MapClient.tsx`
+- `MapClient.tsx` carrega `'use client'` e contém toda a lógica do Leaflet, incluindo o import de `leaflet/dist/leaflet.css` (obrigatório no Client Component, não no globals.css)
+
+**Configuração do mapa:**
+- Tile: CartoDB Dark Matter (`https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png`)
+- Centro: Águas Claras (`lat: -15.8397, lng: -48.0157`), zoom inicial: 11
 - Marcador customizado SVG laranja (#ff2c03)
 - Altura: `60vh`, largura: `100%`
 - Interação habilitada (pan/zoom)
 
 ### 4.6 Formulário de Inscrição (`id="inscricao"`)
 - Pill glassmorphism centralizado (max-width: 600px)
-- Vagas restantes exibidas por pelotão (Server Component, `revalidate: 60`)
+- Vagas restantes exibidas por pelotão no Server Component pai (ver Seção 5 — query de vagas)
 - **Campos:**
-  - Nome completo (text)
-  - Email (email)
-  - Telefone (text, máscara `(00) 00000-0000`)
-  - CPF (text, máscara `000.000.000-00`, validação de dígito verificador)
-  - Sexo (radio pill: M / F / Outro)
-  - Pelotão (radio pill: 4km / 8km)
+  - Nome completo (`text`, required)
+  - Email (`email`, required)
+  - Telefone (`text`, máscara `(00) 00000-0000`, required)
+  - CPF (`text`, máscara `000.000.000-00`, validação dígito verificador no servidor, required)
+  - Sexo (radio pill: M / F / Outro — valores submetidos: `'m'`, `'f'`, `'outro'`)
+  - Pelotão (radio pill: 4km / 8km — valores submetidos: `'4km'`, `'8km'`)
+- **Proteção anti-bot:** campo honeypot oculto (`website`) — se preenchido, Server Action rejeita silenciosamente
 - **Botão:** "GARANTIR VAGA" — desabilita durante submit, exibe "ENVIANDO..."
 - **Sucesso:** form some, mensagem "VAGA GARANTIDA! Fique ligado nas novidades." em laranja
 - **Erros tratados:**
-  - Email duplicado: "Você já está inscrito!"
-  - CPF duplicado: "Este CPF já foi cadastrado."
+  - Email ou CPF duplicado: "Você já possui um cadastro." (ambas as violações retornam o mesmo token `'duplicate'` — distinção entre email/CPF não é feita em v1, ver Decisão Table)
   - Pelotão lotado: "Pelotão esgotado — aguarde novas vagas."
+  - Honeypot detectado: silêncio (simula sucesso)
   - Erro genérico: "Algo deu errado. Tente novamente."
+- **Acessibilidade:** todos os inputs têm `<label>` associado, estados de erro com `aria-describedby`, focus rings visíveis. A relação de contraste laranja/preto (#ff2c03 sobre #000) é 3.5:1 — abaixo do WCAG AA para texto normal; **decisão de design intencional** em favor da identidade visual da marca. Textos de erro e labels críticos serão em branco (#fff) para garantir contraste adequado.
 
 ### 4.7 Widget Flutuante
 - `position: fixed`, `bottom: 20px`, `left: 50%`, `translateX(-50%)`
 - Glassmorphism pill: `backdrop-filter: blur(50px)`, `border-radius: 50px`
 - Colunas: `Evento | Data | Horário | Vagas 4km | Vagas 8km`
-- Vagas em tempo real (prop do Server Component pai)
+- Vagas: prop recebida do Server Component pai (query definida na Seção 5)
 
 ### 4.8 Footer
 - Logo Somma + "INTERCITY SOMMA CLUB ©2026"
 - Tagline: "Race the Night Away"
-- Countdown para a data do evento (Client Component, formato `DD:HH:MM:SS`)
+- Countdown para `NEXT_PUBLIC_EVENT_DATE` (Client Component, formato `DD:HH:MM:SS`)
+- Confirmação de email: **fora do escopo desta versão**
 
 ---
 
@@ -182,22 +217,85 @@ lp-intercity/
 | `id` | `uuid` | PK, default `gen_random_uuid()` |
 | `nome` | `text` | NOT NULL |
 | `email` | `text` | NOT NULL, UNIQUE |
-| `telefone` | `text` | NOT NULL |
-| `cpf` | `text` | NOT NULL, UNIQUE |
-| `sexo` | `text` | NOT NULL, CHECK IN ('M','F','outro') |
-| `peloton` | `text` | NOT NULL, CHECK IN ('4km','8km') |
+| `telefone` | `text` | NOT NULL, CHECK `char_length(telefone) >= 10` |
+| `cpf_hash` | `text` | NOT NULL, UNIQUE — SHA-256 do CPF normalizado (apenas dígitos) com salt do servidor |
+| `sexo` | `text` | NOT NULL, CHECK IN (`'m'`, `'f'`, `'outro'`) — tudo minúsculo |
+| `peloton` | `text` | NOT NULL, CHECK IN (`'4km'`, `'8km'`) |
 | `created_at` | `timestamptz` | default `now()` |
 
+**Nota LGPD:** CPF não é armazenado em texto claro. Apenas o hash SHA-256 (com salt fixo definido em `SUPABASE_CPF_SALT`) é persistido. Isso permite verificar duplicatas sem expor o documento. A variável `SUPABASE_CPF_SALT` é server-only (não prefixada com `NEXT_PUBLIC_`).
+
+### Controle de Vagas — Prevenção de Race Condition
+
+A verificação de vagas disponíveis usa uma **Postgres Function** (RPC) que executa count + insert atomicamente dentro de uma transação:
+
+```sql
+CREATE OR REPLACE FUNCTION inscrever_atleta(
+  p_nome text, p_email text, p_telefone text,
+  p_cpf_hash text, p_sexo text, p_peloton text
+) RETURNS json AS $$
+DECLARE
+  v_count int;
+BEGIN
+  SELECT COUNT(*) INTO v_count
+  FROM inscricoes WHERE peloton = p_peloton FOR UPDATE;
+
+  IF v_count >= 50 THEN
+    RETURN json_build_object('error', 'peloton_full');
+  END IF;
+
+  INSERT INTO inscricoes (nome, email, telefone, cpf_hash, sexo, peloton)
+  VALUES (p_nome, p_email, p_telefone, p_cpf_hash, p_sexo, p_peloton);
+
+  RETURN json_build_object('success', true);
+EXCEPTION
+  WHEN unique_violation THEN
+    RETURN json_build_object('error', 'duplicate');
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+```
+
+A Server Action chama `supabaseService.rpc('inscrever_atleta', {...})` e interpreta o JSON retornado.
+
+### Query de Vagas Disponíveis (Server Component)
+
+A contagem de vagas é feita com o `supabaseService` (service role), pois RLS bloqueia SELECT para anon. Como o dado é um agregado sem PII, não há risco de exposição. Executada no Server Component pai com `revalidate: 60`.
+
+```ts
+// app/page.tsx (Server Component)
+import { supabaseService } from '@/lib/supabase-service'
+
+const [{ count: count4k }, { count: count8k }] = await Promise.all([
+  supabaseService
+    .from('inscricoes')
+    .select('*', { count: 'exact', head: true })
+    .eq('peloton', '4km'),
+  supabaseService
+    .from('inscricoes')
+    .select('*', { count: 'exact', head: true })
+    .eq('peloton', '8km'),
+])
+
+const vagasRestantes = {
+  '4km': 50 - (count4k ?? 0),
+  '8km': 50 - (count8k ?? 0),
+}
+```
+
+Cache via `export const revalidate = 60` no `page.tsx`.
+
 ### RLS (Row Level Security)
-- INSERT: público permitido (usuários anônimos podem se inscrever)
-- SELECT: bloqueado (apenas service role)
+- INSERT: **bloqueado** para anon — toda inserção passa pelo service role via RPC
+- SELECT: **bloqueado** para anon — contagem de vagas também usa service role (agregado sem PII)
 - UPDATE/DELETE: bloqueado
 
 ### Variáveis de Ambiente
 ```
 NEXT_PUBLIC_SUPABASE_URL=
 NEXT_PUBLIC_SUPABASE_ANON_KEY=
-SUPABASE_SERVICE_ROLE_KEY=     # usado apenas no servidor (Server Action)
+SUPABASE_SERVICE_ROLE_KEY=      # server-only
+SUPABASE_CPF_SALT=              # server-only, string aleatória longa
+NEXT_PUBLIC_EVENT_DATE=2026-04-25T20:00:00-03:00
 ```
 
 ---
@@ -207,19 +305,90 @@ SUPABASE_SERVICE_ROLE_KEY=     # usado apenas no servidor (Server Action)
 ```ts
 // app/actions.ts
 'use server'
+import { supabaseService } from '@/lib/supabase-service'
+import { cpfValido } from '@/lib/cpf'   // lib/cpf.ts: validação de dígitos verificadores
+import { z } from 'zod'
+import { createHash } from 'crypto'
+import { revalidatePath } from 'next/cache'
+
+const schema = z.object({
+  nome: z.string().min(3).max(100),
+  email: z.string().email(),
+  telefone: z.string().min(10).max(20),
+  cpf: z.string().regex(/^\d{11}$/),           // apenas dígitos, 11 chars
+  sexo: z.enum(['m', 'f', 'outro']),
+  peloton: z.enum(['4km', '8km']),
+  website: z.string().max(0),                   // honeypot: deve estar vazio
+})
 
 export async function inscrever(formData: FormData) {
-  // 1. Extrair e sanitizar campos
-  // 2. Validar CPF (dígitos verificadores)
-  // 3. Verificar vagas disponíveis no pelotão (< 50)
-  // 4. Inserir no Supabase (capturar erros de unique constraint)
-  // 5. Retornar { success: boolean, error?: string }
+  const raw = Object.fromEntries(formData)
+  const parsed = schema.safeParse(raw)
+
+  if (!parsed.success) return { error: 'invalid' }
+  if (parsed.data.website !== '') return { success: true }   // honeypot: silêncio
+
+  // Validar dígitos verificadores do CPF
+  if (!cpfValido(parsed.data.cpf)) return { error: 'invalid_cpf' }
+
+  // Hash do CPF
+  const cpfHash = createHash('sha256')
+    .update(parsed.data.cpf + process.env.SUPABASE_CPF_SALT)
+    .digest('hex')
+
+  // Inserção atômica via RPC
+  const { data, error: rpcError } = await supabaseService.rpc('inscrever_atleta', {
+    p_nome: parsed.data.nome,
+    p_email: parsed.data.email,
+    p_telefone: parsed.data.telefone,
+    p_cpf_hash: cpfHash,
+    p_sexo: parsed.data.sexo,
+    p_peloton: parsed.data.peloton,
+  })
+
+  if (rpcError) {
+    console.error('[inscrever] RPC error:', rpcError.message)
+    return { error: 'generic' }
+  }
+
+  if (data?.error === 'peloton_full') return { error: 'peloton_full' }
+  // 'duplicate' cobre tanto email quanto cpf_hash (ambos UNIQUE).
+  // A mensagem exibida será genérica: "Você já possui um cadastro."
+  if (data?.error === 'duplicate') return { error: 'duplicate' }
+  if (!data?.success) return { error: 'generic' }
+
+  revalidatePath('/')
+  return { success: true }
 }
 ```
 
 ---
 
-## 7. Animações
+## 7. Utilitário CPF (`lib/cpf.ts`)
+
+```ts
+// lib/cpf.ts
+export function cpfValido(cpf: string): boolean {
+  // cpf já deve ter exatamente 11 dígitos (validado pelo schema Zod)
+  if (/^(\d)\1{10}$/.test(cpf)) return false  // rejeita sequências iguais (ex: 11111111111)
+
+  let soma = 0
+  for (let i = 0; i < 9; i++) soma += parseInt(cpf[i]) * (10 - i)
+  let d1 = (soma * 10) % 11
+  if (d1 === 10 || d1 === 11) d1 = 0
+  if (d1 !== parseInt(cpf[9])) return false
+
+  soma = 0
+  for (let i = 0; i < 10; i++) soma += parseInt(cpf[i]) * (11 - i)
+  let d2 = (soma * 10) % 11
+  if (d2 === 10 || d2 === 11) d2 = 0
+  return d2 === parseInt(cpf[10])
+}
+```
+
+---
+
+## 8. Animações
 
 | Animação | Detalhes |
 |----------|----------|
@@ -244,6 +413,21 @@ export async function inscrever(formData: FormData) {
 
 ## 9. Deploy
 
-- **Plataforma:** Vercel (recomendado, suporte nativo a Next.js App Router e Server Actions)
-- **Env vars:** configurar no painel Vercel
-- **Supabase:** projeto gratuito suficiente para o volume esperado (≤100 inscrições)
+- **Plataforma:** Vercel (suporte nativo Next.js 14 + Server Actions)
+- **Env vars:** configurar no painel Vercel (todas as 5 variáveis listadas na Seção 5)
+- **Supabase:** projeto gratuito suficiente (≤100 inscrições)
+- **Assets:** logos baixadas e versionadas em `public/` durante setup inicial
+
+---
+
+## 10. Decisões de Design Documentadas
+
+| Decisão | Justificativa |
+|---------|---------------|
+| Loader sem localStorage | Simplicidade; comportamento aceitável para LP de evento |
+| CPF hasheado, não criptografado simetricamente | Suficiente para evitar exposição, e permite verificar duplicatas sem armazenar o dado |
+| Contraste laranja/preto abaixo WCAG AA | Identidade visual da marca; mitigado com branco para textos críticos |
+| Sem email de confirmação | Fora do escopo v1 |
+| Sem CAPTCHA (apenas honeypot) | 100 vagas limitam o impacto; adicionar Turnstile se houver abuso |
+| `duplicate` não distingue email vs CPF | A Postgres function captura unique_violation de ambas as constraints com o mesmo handler; distinção exigiria dois blocos EXCEPTION separados — complexidade não justificada em v1. Mensagem genérica: "Você já possui um cadastro." |
+| Contagem de vagas via service role (não anon) | RLS bloqueia SELECT para anon; usar service role para aggregate count não expõe PII (apenas contagem) |
